@@ -3,6 +3,7 @@ Telco customer churn prediction
 Final project COMP6140001 Data Mining, BINUS University
 
 Run from the project folder:  python src/churn_analysis.py
+The tuning part takes a few minutes.
 """
 
 import os
@@ -13,8 +14,10 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import seaborn as sns
+from scipy.stats import loguniform, randint, uniform
 
-from sklearn.model_selection import train_test_split, StratifiedKFold, cross_val_score
+from sklearn.model_selection import (train_test_split, StratifiedKFold,
+                                     cross_validate, RandomizedSearchCV)
 from sklearn.preprocessing import StandardScaler, OneHotEncoder
 from sklearn.compose import ColumnTransformer
 from sklearn.linear_model import LogisticRegression
@@ -116,12 +119,52 @@ X_train, X_test, y_train, y_test = train_test_split(
     X, y, test_size=0.20, stratify=y, random_state=RANDOM_STATE)
 print(f"train {X_train.shape[0]} rows, test {X_test.shape[0]} rows")
 
+cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=RANDOM_STATE)
 
-# train the models
-print("\nTraining models...")
+
+def make_pipeline(model):
+    # SMOTE sits inside the pipeline so it only touches the training data
+    return ImbPipeline(steps=[
+        ("prep", preprocessor),
+        ("smote", SMOTE(random_state=RANDOM_STATE)),
+        ("model", model),
+    ])
+
+
+def evaluate(name, pipe):
+    # 5-fold CV on the training data, then one final check on the test set
+    cv_scores = cross_validate(pipe, X_train, y_train, cv=cv,
+                               scoring=["f1", "roc_auc"], n_jobs=-1)
+    pipe.fit(X_train, y_train)
+    y_pred  = pipe.predict(X_test)
+    y_proba = pipe.predict_proba(X_test)[:, 1]
+    row = {
+        "Model":     name,
+        "Accuracy":  accuracy_score(y_test, y_pred),
+        "Precision": precision_score(y_test, y_pred),
+        "Recall":    recall_score(y_test, y_pred),
+        "F1":        f1_score(y_test, y_pred),
+        "ROC-AUC":   roc_auc_score(y_test, y_proba),
+        "CV F1 (mean)":      cv_scores["test_f1"].mean(),
+        "CV ROC-AUC (mean)": cv_scores["test_roc_auc"].mean(),
+    }
+    print(f"  {name:<20} F1={row['F1']:.3f}  Recall={row['Recall']:.3f}  "
+          f"ROC-AUC={row['ROC-AUC']:.3f}")
+    return row, pipe, roc_curve(y_test, y_proba)
+
+
+def sort_results(rows):
+    # F1 is the main metric, ROC-AUC breaks ties
+    return (pd.DataFrame(rows)
+            .sort_values(["F1", "ROC-AUC"], ascending=False)
+            .reset_index(drop=True))
+
+
+# train the models with default settings first (baseline)
+print("\nTraining baseline models...")
 
 # 5 classic models + XGBoost as the newer one
-models = {
+baseline_models = {
     "Logistic Regression": LogisticRegression(max_iter=1000, random_state=RANDOM_STATE),
     "Decision Tree":       DecisionTreeClassifier(max_depth=6, random_state=RANDOM_STATE),
     "k-NN":                KNeighborsClassifier(n_neighbors=15),
@@ -133,58 +176,104 @@ models = {
                                          eval_metric="logloss", random_state=RANDOM_STATE),
 }
 
-cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=RANDOM_STATE)
-results = []
+baseline_rows = []
+for name, clf in baseline_models.items():
+    row, _, _ = evaluate(name, make_pipeline(clf))
+    baseline_rows.append(row)
+baseline_df = sort_results(baseline_rows)
+
+
+# tuning: search each model's settings to get a higher F1
+# the search only uses the training data (5-fold CV), the test set stays untouched
+print("\nTuning models (this takes a few minutes)...")
+
+# SMOTE settings are tuned too, how far to oversample and how many neighbours to use
+smote_space = {
+    "smote__sampling_strategy": [0.6, 0.8, 1.0],
+    "smote__k_neighbors": [3, 5, 7],
+}
+
+search_spaces = {
+    "Logistic Regression": (
+        LogisticRegression(max_iter=2000, solver="liblinear", random_state=RANDOM_STATE),
+        {"model__C": loguniform(1e-3, 10), "model__penalty": ["l1", "l2"]}),
+    "Decision Tree": (
+        DecisionTreeClassifier(random_state=RANDOM_STATE),
+        {"model__max_depth": randint(3, 13),
+         "model__min_samples_leaf": randint(1, 80),
+         "model__criterion": ["gini", "entropy"]}),
+    "k-NN": (
+        KNeighborsClassifier(),
+        {"model__n_neighbors": randint(5, 80),
+         "model__weights": ["uniform", "distance"],
+         "model__p": [1, 2]}),
+    "Naive Bayes": (
+        GaussianNB(),
+        {"model__var_smoothing": loguniform(1e-12, 1)}),
+    "Random Forest": (
+        RandomForestClassifier(random_state=RANDOM_STATE, n_jobs=1),
+        {"model__n_estimators": randint(200, 601),
+         "model__max_depth": [4, 6, 8, 10, 12, 16, None],
+         "model__min_samples_leaf": randint(1, 25),
+         "model__max_features": ["sqrt", "log2", 0.3, 0.5]}),
+    "XGBoost": (
+        XGBClassifier(eval_metric="logloss", random_state=RANDOM_STATE, n_jobs=1),
+        {"model__n_estimators": randint(100, 601),
+         "model__max_depth": randint(2, 7),
+         "model__learning_rate": loguniform(0.01, 0.2),
+         "model__subsample": uniform(0.6, 0.4),
+         "model__colsample_bytree": uniform(0.5, 0.5),
+         "model__min_child_weight": randint(1, 11),
+         "model__gamma": uniform(0, 5)}),
+}
+
+tuned_rows = []
 roc_data = {}
 fitted_pipelines = {}
+best_params = {}
 
-for name, clf in models.items():
-    # SMOTE sits inside the pipeline so it only touches the training data
-    pipe = ImbPipeline(steps=[
-        ("prep", preprocessor),
-        ("smote", SMOTE(random_state=RANDOM_STATE)),
-        ("model", clf),
-    ])
+for name, (clf, space) in search_spaces.items():
+    search = RandomizedSearchCV(make_pipeline(clf), {**space, **smote_space},
+                                n_iter=25, scoring="f1", cv=cv,
+                                random_state=RANDOM_STATE, n_jobs=-1)
+    search.fit(X_train, y_train)
+    best_params[name] = search.best_params_
 
-    cv_auc = cross_val_score(pipe, X_train, y_train, cv=cv,
-                             scoring="roc_auc", n_jobs=-1)
-
-    pipe.fit(X_train, y_train)
-    y_pred  = pipe.predict(X_test)
-    y_proba = pipe.predict_proba(X_test)[:, 1]
-
+    row, pipe, (fpr, tpr, _) = evaluate(name, search.best_estimator_)
+    tuned_rows.append(row)
     fitted_pipelines[name] = pipe
-    fpr, tpr, _ = roc_curve(y_test, y_proba)
     roc_data[name] = (fpr, tpr)
 
-    results.append({
-        "Model":     name,
-        "Accuracy":  accuracy_score(y_test, y_pred),
-        "Precision": precision_score(y_test, y_pred),
-        "Recall":    recall_score(y_test, y_pred),
-        "F1":        f1_score(y_test, y_pred),
-        "ROC-AUC":   roc_auc_score(y_test, y_proba),
-        "CV ROC-AUC (mean)": cv_auc.mean(),
-    })
-    print(f"  {name:<20} F1={results[-1]['F1']:.3f}  ROC-AUC={results[-1]['ROC-AUC']:.3f}")
-
-results_df = pd.DataFrame(results).sort_values("ROC-AUC", ascending=False).reset_index(drop=True)
+results_df = sort_results(tuned_rows)
 
 
 # evaluation
 print("\nEvaluating...")
 
-# (a) comparison table
+# (a) comparison tables, before and after tuning
 results_df.to_csv(os.path.join(RESULT_DIR, "model_comparison.csv"), index=False)
-print("\nModel comparison (sorted by ROC-AUC):")
+baseline_df.to_csv(os.path.join(RESULT_DIR, "model_comparison_baseline.csv"), index=False)
+print("\nBaseline (default settings):")
+print(baseline_df.round(3).to_string(index=False))
+print("\nAfter tuning (sorted by F1):")
 print(results_df.round(3).to_string(index=False))
+
+with open(os.path.join(RESULT_DIR, "best_params.txt"), "w") as f:
+    for name, params in best_params.items():
+        f.write(f"{name}\n")
+        for key, value in params.items():
+            if isinstance(value, float):
+                value = f"{value:.4g}"
+            f.write(f"  {key.split('__')[1]} ({key.split('__')[0]}): {value}\n")
+        f.write("\n")
+print("Saved results/best_params.txt")
 
 # (b) F1 vs ROC-AUC bar chart
 plot_df = results_df.melt(id_vars="Model", value_vars=["F1", "ROC-AUC"],
                           var_name="Metric", value_name="Score")
 plt.figure(figsize=(11, 6))
 sns.barplot(data=plot_df, x="Model", y="Score", hue="Metric", palette="Set2")
-plt.title("Model Comparison  -  F1 vs ROC-AUC (test set)")
+plt.title("Model Comparison After Tuning  -  F1 vs ROC-AUC (test set)")
 plt.xticks(rotation=20, ha="right")
 plt.ylim(0, 1)
 plt.tight_layout()
@@ -200,7 +289,7 @@ for name, (fpr, tpr) in roc_data.items():
 plt.plot([0, 1], [0, 1], "k--", alpha=0.5, label="Random")
 plt.xlabel("False Positive Rate")
 plt.ylabel("True Positive Rate")
-plt.title("ROC Curves - All Models")
+plt.title("ROC Curves - All Models (after tuning)")
 plt.legend(loc="lower right", fontsize=9)
 plt.tight_layout()
 plt.savefig(os.path.join(FIG_DIR, "roc_curves.png"), dpi=150)
@@ -214,7 +303,7 @@ cm = confusion_matrix(y_test, best_pipe.predict(X_test))
 plt.figure(figsize=(6, 5))
 sns.heatmap(cm, annot=True, fmt="d", cmap="Blues",
             xticklabels=["Stay", "Churn"], yticklabels=["Stay", "Churn"])
-plt.title(f"Confusion Matrix - {best_name} (best by ROC-AUC)")
+plt.title(f"Confusion Matrix - {best_name} (best by F1)")
 plt.ylabel("Actual")
 plt.xlabel("Predicted")
 plt.tight_layout()
@@ -222,7 +311,7 @@ plt.savefig(os.path.join(FIG_DIR, "confusion_matrix_best.png"), dpi=150)
 plt.close()
 print(f"Saved figures/confusion_matrix_best.png  (best model: {best_name})")
 
-# (e) feature importance from Random Forest
+# (e) feature importance from the tuned Random Forest
 rf_pipe = fitted_pipelines["Random Forest"]
 feat_names = rf_pipe.named_steps["prep"].get_feature_names_out()
 importances = rf_pipe.named_steps["model"].feature_importances_
@@ -245,5 +334,29 @@ with open(os.path.join(RESULT_DIR, "best_model_classification_report.txt"), "w")
     f.write(f"Best model: {best_name}\n\n{report_txt}\n")
 print("\nBest model classification report:\n")
 print(report_txt)
+
+# (g) F1 and recall before vs after tuning
+before = baseline_df.set_index("Model")
+after = results_df.set_index("Model")
+order = list(results_df["Model"])
+fig, axes = plt.subplots(1, 2, figsize=(14, 6), sharey=True)
+for ax, metric in zip(axes, ["F1", "Recall"]):
+    compare = pd.DataFrame({
+        "Model": order * 2,
+        "Version": ["Before tuning"] * len(order) + ["After tuning"] * len(order),
+        metric: list(before.loc[order, metric]) + list(after.loc[order, metric]),
+    })
+    sns.barplot(data=compare, x="Model", y=metric, hue="Version",
+                palette=["#b0b7c3", "#0d9488"], ax=ax)
+    ax.set_title(f"{metric} before vs after tuning (test set)")
+    ax.set_ylim(0, 1)
+    ax.set_xlabel("")
+    ax.tick_params(axis="x", rotation=20)
+    for container in ax.containers:
+        ax.bar_label(container, fmt="%.3f", fontsize=7, padding=2)
+plt.tight_layout()
+plt.savefig(os.path.join(FIG_DIR, "before_after_tuning.png"), dpi=150)
+plt.close()
+print("Saved figures/before_after_tuning.png")
 
 print("Done, check the figures and results folders.")

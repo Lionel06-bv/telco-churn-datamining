@@ -1,11 +1,11 @@
-Best model: Logistic Regression
+Best model: Random Forest
 
               precision    recall  f1-score   support
 
-        Stay       0.90      0.71      0.80      1033
-       Churn       0.50      0.78      0.61       374
+        Stay       0.89      0.78      0.83      1033
+       Churn       0.55      0.74      0.63       374
 
-    accuracy                           0.73      1407
-   macro avg       0.70      0.75      0.70      1407
-weighted avg       0.79      0.73      0.75      1407
+    accuracy                           0.77      1407
+   macro avg       0.72      0.76      0.73      1407
+weighted avg       0.80      0.77      0.78      1407
 

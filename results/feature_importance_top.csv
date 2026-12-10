@@ -1,16 +1,16 @@
 feature,importance
-cat__Contract_Month-to-month,0.11479593123273323
-num__tenure,0.10209384699520617
-num__TotalCharges,0.07357536547011966
-cat__OnlineSecurity_No,0.07222364535091753
-cat__PaymentMethod_Electronic check,0.06253639593568786
-num__MonthlyCharges,0.060547226416859355
-cat__TechSupport_No,0.054540336543612886
-cat__Contract_Two year,0.04731660999464567
-cat__InternetService_Fiber optic,0.030961105282757823
-cat__OnlineSecurity_Yes,0.02447606289345762
-cat__OnlineBackup_No,0.024073612947672837
-cat__Contract_One year,0.02151838533116557
-cat__TechSupport_Yes,0.020143315368988186
-cat__DeviceProtection_No,0.017827212550201626
-cat__PaperlessBilling_No,0.017633905441161744
+cat__Contract_Month-to-month,0.1389421936444584
+num__tenure,0.09780498249826887
+cat__TechSupport_No,0.07962151156397496
+cat__OnlineSecurity_No,0.07886575191529913
+cat__PaymentMethod_Electronic check,0.07419588797884598
+cat__Contract_Two year,0.06432291971853461
+num__TotalCharges,0.052079261610022354
+cat__InternetService_Fiber optic,0.04728601241211142
+num__MonthlyCharges,0.031815161220358795
+cat__Contract_One year,0.027594700451605298
+cat__OnlineSecurity_Yes,0.026698317579906088
+cat__OnlineBackup_No,0.02309868504119253
+cat__TechSupport_Yes,0.020574069448778615
+cat__DeviceProtection_No,0.01914311697144416
+cat__InternetService_DSL,0.015298456728967973

@@ -1,0 +1,44 @@
+Logistic Regression
+  C (model): 0.2538
+  penalty (model): l2
+  k_neighbors (smote): 7
+  sampling_strategy (smote): 0.8
+
+Decision Tree
+  criterion (model): entropy
+  max_depth (model): 5
+  min_samples_leaf (model): 55
+  k_neighbors (smote): 3
+  sampling_strategy (smote): 1
+
+k-NN
+  n_neighbors (model): 56
+  p (model): 1
+  weights (model): uniform
+  k_neighbors (smote): 7
+  sampling_strategy (smote): 0.6
+
+Naive Bayes
+  var_smoothing (model): 3.122e-08
+  k_neighbors (smote): 3
+  sampling_strategy (smote): 1
+
+Random Forest
+  max_depth (model): 10
+  max_features (model): log2
+  min_samples_leaf (model): 16
+  n_estimators (model): 470
+  k_neighbors (smote): 5
+  sampling_strategy (smote): 1
+
+XGBoost
+  colsample_bytree (model): 0.5004
+  gamma (model): 4.961
+  learning_rate (model): 0.06359
+  max_depth (model): 3
+  min_child_weight (model): 6
+  n_estimators (model): 352
+  subsample (model): 0.7728
+  k_neighbors (smote): 3
+  sampling_strategy (smote): 1
+
